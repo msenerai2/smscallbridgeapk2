@@ -8,6 +8,8 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import android.content.pm.ServiceInfo
 
 class GsmBridgeService : Service() {
 
@@ -22,10 +24,29 @@ class GsmBridgeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notification = createNotification("GSM Köprü Servisi aktif ve çalışıyor.")
-        startForeground(NOTIFICATION_ID, notification)
-
-        // Here background TCP/WebSocket server and telephony listeners run.
+        try {
+            val notification = createNotification("GSM Köprü Servisi aktif ve çalışıyor.")
+            
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { // Android 14+ (API 34)
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
 
         return START_STICKY
     }
@@ -38,9 +59,11 @@ class GsmBridgeService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val serviceChannel = NotificationChannel(
                 CHANNEL_ID,
-                "GSM Bridge Foreground Service Channel",
-                NotificationManager.IMPORTANCE_LOW
-            )
+                "GSM Bridge Service Channel",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "GSM Köprü arka plan servis kanalı"
+            }
             val manager = getSystemService(NotificationManager::class.java)
             manager?.createNotificationChannel(serviceChannel)
         }
@@ -51,6 +74,7 @@ class GsmBridgeService : Service() {
             .setContentTitle("Android GSM Köprüsü")
             .setContentText(message)
             .setSmallIcon(android.R.drawable.ic_menu_call)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
     }
 }
