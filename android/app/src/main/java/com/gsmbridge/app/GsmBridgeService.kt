@@ -10,6 +10,10 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import android.content.pm.ServiceInfo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class GsmBridgeService : Service() {
 
@@ -18,16 +22,21 @@ class GsmBridgeService : Service() {
         const val NOTIFICATION_ID = 1001
     }
 
+    private val serviceJob = SupervisorJob()
+    private val serviceScope = CoroutineScope(Dispatchers.IO + serviceJob)
+    private lateinit var networkBridgeManager: NetworkBridgeManager
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        networkBridgeManager = NetworkBridgeManager(8080)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
             val notification = createNotification("GSM Köprü Servisi aktif ve çalışıyor.")
             
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { // Android 14+ (API 34)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceCompat.startForeground(
                     this,
                     NOTIFICATION_ID,
@@ -44,11 +53,25 @@ class GsmBridgeService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+
+            // Start socket server in background coroutine
+            serviceScope.launch {
+                networkBridgeManager.startServer { incomingMessage ->
+                    // Handle incoming messages from remote client (e.g. SEND_SMS command, ANSWER_CALL command)
+                }
+            }
+
         } catch (e: Exception) {
             e.printStackTrace()
         }
 
         return START_STICKY
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        networkBridgeManager.stop()
+        serviceJob.cancel()
     }
 
     override fun onBind(intent: Intent?): IBinder? {
