@@ -2,6 +2,8 @@ package com.gsmbridge.app
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -37,8 +39,7 @@ class NetworkBridgeManager(private val port: Int = 8080) {
                 activeClientSocket = socket
                 Log.d(TAG, "İstemci bağlandı: ${socket.inetAddress.hostAddress}")
 
-                // Handle incoming client messages in a background thread/coroutine per client if needed
-                kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+                GlobalScope.launch(Dispatchers.IO) {
                     try {
                         val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
                         var line: String? = null
@@ -87,7 +88,6 @@ class NetworkBridgeManager(private val port: Int = 8080) {
 
     suspend fun sendMessage(message: String) = withContext(Dispatchers.IO) {
         try {
-            // Broadcast to all connected client sockets or active client socket
             val targets = if (clientSockets.isNotEmpty()) clientSockets else listOfNotNull(activeClientSocket)
             for (socket in targets) {
                 if (socket.isConnected && !socket.isClosed) {

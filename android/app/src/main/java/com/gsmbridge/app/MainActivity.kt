@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity() {
                             val body = "Test SMS: Bu mesaj köprü sistemi testi için gönderilmiştir."
                             val time = android.text.format.DateFormat.format("HH:mm", java.util.Date()).toString()
                             smsList.add(0, SmsMessageItem(sender, body, time))
-                            if (role == "HOST") {
+                            if (deviceRole == "HOST") {
                                 clientScope.launch {
                                     NetworkBridgeManager.instance?.sendMessage("EVT:SMS_RECEIVED|$sender|$body")
                                 }
@@ -134,7 +134,7 @@ class MainActivity : ComponentActivity() {
                         onSimulateTestCall = {
                             val number = "+90 542 111 2233"
                             activeCall = CallAlertItem("RINGING", number)
-                            if (role == "HOST") {
+                            if (deviceRole == "HOST") {
                                 clientScope.launch {
                                     NetworkBridgeManager.instance?.sendMessage("EVT:CALL_RINGING|$number")
                                 }
@@ -309,7 +309,6 @@ fun MainDashboardScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Test Simulation Buttons Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -341,13 +340,6 @@ fun MainDashboardScreen(
                     Text(text = "📞 GELEN GSM ARAMASI!", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(text = "Arayan Numara: ${activeCall.number}", color = Color.White, fontSize = 14.sp)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = { /* dismiss or end call simulation */ },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White)
-                    ) {
-                        Text(text = "Kapat / Reddet", color = Color(0xFFDC2626), fontSize = 12.sp)
-                    }
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
@@ -366,7 +358,7 @@ fun MainDashboardScreen(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = if (role == "HOST") "Ana cihaza gelen SMS/aramalar istemciye TCP ile gönderilir. Üstteki test butonlarıyla anında test edebilirsiniz." else "Ana cihazdanyayınlanan veriler bu ekranda görünür. İsterseniz üstten test simülasyonu çalıştırabilirsiniz.",
+                    text = if (role == "HOST") "Ana cihaza gelen SMS/aramalar istemciye TCP ile gönderilir. Üstteki test butonlarıyla anında test edebilirsiniz." else "Ana cihazdan yayınlanan veriler bu ekranda görünür. İsterseniz üstten test simülasyonu çalıştırabilirsiniz.",
                     color = Color(0xFF94A3B8),
                     fontSize = 10.sp
                 )
