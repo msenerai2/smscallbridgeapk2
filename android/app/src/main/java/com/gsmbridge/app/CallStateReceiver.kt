@@ -18,11 +18,20 @@ class CallStateReceiver : BroadcastReceiver() {
 
             if (state == TelephonyManager.EXTRA_STATE_RINGING) {
                 Log.d(TAG, "Gelen Arama Çalıyor - Numara: $incomingNumber")
-                // Here we can notify the remote client phone about the incoming call
-            } else if (state == TelephonyManager.EXTRA_STATE_OFFHOOK) {
-                Log.d(TAG, "Arama Yanıtlandı / Görüşmede")
+                context?.let {
+                    val broadcastIntent = Intent("com.gsmbridge.app.CALL_STATE_CHANGED")
+                    broadcastIntent.putExtra("state", "RINGING")
+                    broadcastIntent.putExtra("number", incomingNumber ?: "Gizli Numara")
+                    it.sendBroadcast(broadcastIntent)
+                }
             } else if (state == TelephonyManager.EXTRA_STATE_IDLE) {
                 Log.d(TAG, "Arama Sonlandı / Boşta")
+                context?.let {
+                    val broadcastIntent = Intent("com.gsmbridge.app.CALL_STATE_CHANGED")
+                    broadcastIntent.putExtra("state", "IDLE")
+                    broadcastIntent.putExtra("number", "")
+                    it.sendBroadcast(broadcastIntent)
+                }
             }
         }
     }

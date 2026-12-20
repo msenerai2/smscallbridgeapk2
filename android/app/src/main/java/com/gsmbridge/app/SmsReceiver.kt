@@ -15,11 +15,16 @@ class SmsReceiver : BroadcastReceiver() {
         if (intent?.action == Telephony.Sms.Intents.SMS_RECEIVED_ACTION) {
             val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
             for (message in messages) {
-                val sender = message.displayOriginatingAddress
-                val body = message.displayMessageBody
+                val sender = message.displayOriginatingAddress ?: "Bilinmeyen"
+                val body = message.displayMessageBody ?: ""
                 Log.d(TAG, "Gelen SMS - Gönderen: $sender, Mesaj: $body")
                 
-                // Here we can forward to WebSocket / local socket bridge to Client phone
+                context?.let {
+                    val broadcastIntent = Intent("com.gsmbridge.app.SMS_RECEIVED_ACTION")
+                    broadcastIntent.putExtra("sender", sender)
+                    broadcastIntent.putExtra("body", body)
+                    it.sendBroadcast(broadcastIntent)
+                }
             }
         }
     }

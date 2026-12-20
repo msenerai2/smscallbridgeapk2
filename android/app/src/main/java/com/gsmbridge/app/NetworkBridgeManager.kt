@@ -22,7 +22,7 @@ class NetworkBridgeManager(private val port: Int = 8080) {
         try {
             serverSocket = ServerSocket(port)
             isRunning = true
-            Log.d(TAG, "Köprü sunucusu başlatıldı. Port: $port")
+            Log.d(TAG, "TCP Sunucu başlatıldı. Port: $port")
 
             while (isRunning) {
                 val socket = serverSocket?.accept() ?: break
@@ -39,6 +39,24 @@ class NetworkBridgeManager(private val port: Int = 8080) {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Sunucu hatası: ${e.message}")
+        }
+    }
+
+    suspend fun connectToServer(hostIp: String, onMessageReceived: (String) -> Unit) = withContext(Dispatchers.IO) {
+        try {
+            clientSocket = Socket(hostIp, port)
+            isRunning = true
+            Log.d(TAG, "Sunucuya bağlanıldı: $hostIp:$port")
+
+            val reader = BufferedReader(InputStreamReader(clientSocket!!.getInputStream()))
+            var line: String?
+            while (isRunning && reader.readLine().also { line = it } != null) {
+                if (line != null) {
+                    onMessageReceived(line!!)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Bağlantı hatası: ${e.message}")
         }
     }
 

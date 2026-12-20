@@ -4,7 +4,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -25,11 +27,13 @@ class GsmBridgeService : Service() {
     private val serviceJob = SupervisorJob()
     private val serviceScope = CoroutineScope(Dispatchers.IO + serviceJob)
     private lateinit var networkBridgeManager: NetworkBridgeManager
+    private lateinit var audioManager: AudioManager
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         networkBridgeManager = NetworkBridgeManager(8080)
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -54,10 +58,16 @@ class GsmBridgeService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
 
-            // Start socket server in background coroutine
+            // Enable speakerphone mode for ambient audio bridging
+            audioManager.isSpeakerphoneOn = true
+
+            // Start TCP server
             serviceScope.launch {
                 networkBridgeManager.startServer { incomingMessage ->
-                    // Handle incoming messages from remote client (e.g. SEND_SMS command, ANSWER_CALL command)
+                    // Handle remote client commands (e.g. SEND_SMS)
+                    if (incomingMessage.startsWith("CMD:SEND_SMS")) {
+                        // Parse and send SMS via SmsManager
+                    }
                 }
             }
 
@@ -70,6 +80,7 @@ class GsmBridgeService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        audioManager.isSpeakerphoneOn = false
         networkBridgeManager.stop()
         serviceJob.cancel()
     }
