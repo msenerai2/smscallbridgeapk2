@@ -30,7 +30,7 @@ class NetworkBridgeManager(private val port: Int = 8080) {
                 Log.d(TAG, "İstemci bağlandı: ${socket.inetAddress.hostAddress}")
 
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-                var line: String?
+                var line: String? = null
                 while (reader.readLine().also { line = it } != null) {
                     if (line != null) {
                         onMessageReceived(line!!)
@@ -49,7 +49,7 @@ class NetworkBridgeManager(private val port: Int = 8080) {
             Log.d(TAG, "Sunucuya bağlanıldı: $hostIp:$port")
 
             val reader = BufferedReader(InputStreamReader(clientSocket!!.getInputStream()))
-            var line: String?
+            var line: String? = null
             while (isRunning && reader.readLine().also { line = it } != null) {
                 if (line != null) {
                     onMessageReceived(line!!)
