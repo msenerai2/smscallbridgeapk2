@@ -3,6 +3,7 @@ package com.gsmbridge.app
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -12,107 +13,118 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
 
-class NetworkBridgeManager(private val port: Int = 8080) {
-    companion object {
-        const val TAG = "NetworkBridgeManager"
-        var instance: NetworkBridgeManager? = null
-    }
-
-    init {
-        instance = this
-    }
-
+object HostServer {
+    private const val TAG = "HostServer"
+    private const val PORT = 8080
     private var serverSocket: ServerSocket? = null
     private val clientSockets = CopyOnWriteArrayList<Socket>()
-    private var activeClientSocket: Socket? = null
     private var isRunning = false
 
-    suspend fun startServer(onMessageReceived: (String) -> Unit) = withContext(Dispatchers.IO) {
-        try {
-            serverSocket = ServerSocket(port)
-            isRunning = true
-            Log.d(TAG, "TCP Sunucu başlatıldı. Port: $port")
-
-            while (isRunning) {
-                val socket = serverSocket?.accept() ?: break
-                clientSockets.add(socket)
-                activeClientSocket = socket
-                Log.d(TAG, "İstemci bağlandı: ${socket.inetAddress.hostAddress}")
-
-                GlobalScope.launch(Dispatchers.IO) {
-                    try {
-                        val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-                        var line: String? = null
-                        while (isRunning && reader.readLine().also { line = it } != null) {
-                            if (line != null) {
-                                Log.d(TAG, "İstemciden mesaj alındı: $line")
-                                onMessageReceived(line!!)
-                            }
-                        }
-                    } catch (e: Exception) {
-                        Log.e(TAG, "İstemci okuma hatası: ${e.message}")
-                    } finally {
-                        clientSockets.remove(socket)
-                        try { socket.close() } catch (ignored: Exception) {}
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Sunucu hatası: ${e.message}")
-        }
-    }
-
-    suspend fun connectToServer(hostIp: String, onMessageReceived: (String) -> Unit) = withContext(Dispatchers.IO) {
-        while (isRunning) {
+    fun start() {
+        if (isRunning) return
+        isRunning = true
+        GlobalScope.launch(Dispatchers.IO) {
             try {
-                Log.d(TAG, "Sunucuya bağlanılıyor: $hostIp:$port...")
-                val socket = Socket(hostIp, port)
-                activeClientSocket = socket
-                isRunning = true
-                Log.d(TAG, "Sunucuya başarıyla bağlandı: $hostIp:$port")
+                serverSocket = ServerSocket(PORT)
+                Log.d(TAG, "HostServer başlatıldı. Dinlenen port: $PORT")
 
-                val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-                var line: String? = null
-                while (isRunning && reader.readLine().also { line = it } != null) {
-                    if (line != null) {
-                        Log.d(TAG, "Sunucudan mesaj alındı: $line")
-                        onMessageReceived(line!!)
+                while (isRunning) {
+                    val socket = serverSocket?.accept() ?: break
+                    clientSockets.add(socket)
+                    Log.d(TAG, "Yeni uzak istemci bağlandı: ${socket.inetAddress.hostAddress}. Toplam istemci: ${clientSockets.size}")
+
+                    GlobalScope.launch(Dispatchers.IO) {
+                        try {
+                            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+                            var line: String?
+                            while (isRunning && reader.readLine().also { line = it } != null) {
+                                Log.d(TAG, "İstemciden komut alındı: $line")
+                            }
+                        } catch (e: Exception) {
+                            Log.e(TAG, "İstemci okuma hatası: ${e.message}")
+                        } finally {
+                            clientSockets.remove(socket)
+                            try { socket.close() } catch (ignored: Exception) {}
+                            Log.d(TAG, "İstemci bağlantısı koptu. Kalan istemci: ${clientSockets.size}")
+                        }
                     }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Bağlantı hatası veya kopma: ${e.message}. 3 saniye sonra tekrar denenecek...")
-                kotlinx.coroutines.delay(3000)
+                Log.e(TAG, "HostServer hata: ${e.message}")
             }
         }
     }
 
-    suspend fun sendMessage(message: String) = withContext(Dispatchers.IO) {
-        try {
-            val targets = if (clientSockets.isNotEmpty()) clientSockets else listOfNotNull(activeClientSocket)
-            for (socket in targets) {
-                if (socket.isConnected && !socket.isClosed) {
-                    val writer = PrintWriter(socket.getOutputStream(), true)
-                    writer.println(message)
-                    writer.flush()
-                    Log.d(TAG, "Mesaj gönderildi -> $message")
+    fun broadcast(message: String) {
+        GlobalScope.launch(Dispatchers.IO) {
+            Log.d(TAG, "Broadcast mesajı gönderiliyor ($message). Bağlı istemci sayısı: ${clientSockets.size}")
+            for (socket in clientSockets) {
+                try {
+                    if (socket.isConnected && !socket.isClosed) {
+                        val writer = PrintWriter(socket.getOutputStream(), true)
+                        writer.println(message)
+                        writer.flush()
+                        Log.d(TAG, "İstemciye iletildi -> ${socket.inetAddress.hostAddress}: $message")
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Socket yazma hatası: ${e.message}")
                 }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Mesaj gönderme hatası: ${e.message}")
         }
     }
 
     fun stop() {
         isRunning = false
         try {
-            activeClientSocket?.close()
             for (socket in clientSockets) {
                 socket.close()
             }
+            clientSockets.clear()
             serverSocket?.close()
         } catch (e: Exception) {
             e.printStackTrace()
         }
-        instance = null
+        Log.d(TAG, "HostServer durduruldu.")
+    }
+}
+
+class NetworkBridgeClient {
+    companion object {
+        const val TAG = "NetworkBridgeClient"
+    }
+
+    private var socket: Socket? = null
+    private var isRunning = false
+
+    suspend fun connect(hostIp: String, port: Int = 8080, onMessageReceived: (String) -> Unit) = withContext(Dispatchers.IO) {
+        isRunning = true
+        while (isRunning) {
+            try {
+                Log.d(TAG, "Ana cihaza bağlanılıyor: $hostIp:$port...")
+                socket = Socket(hostIp, port)
+                Log.d(TAG, "Ana cihaza BAĞLANDI: $hostIp:$port")
+
+                val reader = BufferedReader(InputStreamReader(socket!!.getInputStream()))
+                var line: String?
+                while (isRunning && reader.readLine().also { line = it } != null) {
+                    if (line != null) {
+                        Log.d(TAG, "Ana cihazdan veri alındı: $line")
+                        onMessageReceived(line)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Bağlantı hatası: ${e.message}. 3 saniye sonra tekrar denenecek...")
+                delay(3000)
+            }
+        }
+    }
+
+    fun disconnect() {
+        isRunning = false
+        try {
+            socket?.close()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 }

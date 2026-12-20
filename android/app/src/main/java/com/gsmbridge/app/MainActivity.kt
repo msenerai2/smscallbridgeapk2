@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
     private var hostIpInput by mutableStateOf("192.168.43.1")
 
     private val clientScope = CoroutineScope(Dispatchers.IO)
-    private val clientBridge = NetworkBridgeManager()
+    private val clientBridge = NetworkBridgeClient()
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
                         smsList = smsList,
                         activeCall = activeCall,
                         onSwitchRole = { 
-                            clientBridge.stop()
+                            clientBridge.disconnect()
                             deviceRole = null 
                         },
                         onSimulateTestSms = {
@@ -126,18 +126,14 @@ class MainActivity : ComponentActivity() {
                             val time = android.text.format.DateFormat.format("HH:mm", java.util.Date()).toString()
                             smsList.add(0, SmsMessageItem(sender, body, time))
                             if (deviceRole == "HOST") {
-                                clientScope.launch {
-                                    NetworkBridgeManager.instance?.sendMessage("EVT:SMS_RECEIVED|$sender|$body")
-                                }
+                                HostServer.broadcast("EVT:SMS_RECEIVED|$sender|$body")
                             }
                         },
                         onSimulateTestCall = {
                             val number = "+90 542 111 2233"
                             activeCall = CallAlertItem("RINGING", number)
                             if (deviceRole == "HOST") {
-                                clientScope.launch {
-                                    NetworkBridgeManager.instance?.sendMessage("EVT:CALL_RINGING|$number")
-                                }
+                                HostServer.broadcast("EVT:CALL_RINGING|$number")
                             }
                         }
                     )
@@ -149,7 +145,7 @@ class MainActivity : ComponentActivity() {
     private fun startClientConnection(ip: String) {
         connectionStatus = "Bağlanılıyor: $ip..."
         clientScope.launch {
-            clientBridge.connectToServer(ip) { message ->
+            clientBridge.connect(ip) { message ->
                 if (message.startsWith("EVT:SMS_RECEIVED|")) {
                     val parts = message.split("|")
                     if (parts.size >= 3) {
@@ -180,7 +176,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        clientBridge.stop()
+        clientBridge.disconnect()
         try {
             unregisterReceiver(receiver)
         } catch (e: Exception) {

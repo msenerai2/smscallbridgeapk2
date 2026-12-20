@@ -29,6 +29,7 @@
         android:roundIcon="@android:drawable/ic_menu_call"
         android:supportsRtl="true"
         android:theme="@style/Theme.AndroidGsmBridge"
+        android:usesCleartextTraffic="true"
         tools:targetApi="34">
         
         <activity

@@ -12,10 +12,6 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import android.content.pm.ServiceInfo
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 class GsmBridgeService : Service() {
 
@@ -24,15 +20,11 @@ class GsmBridgeService : Service() {
         const val NOTIFICATION_ID = 1001
     }
 
-    private val serviceJob = SupervisorJob()
-    private val serviceScope = CoroutineScope(Dispatchers.IO + serviceJob)
-    private lateinit var networkBridgeManager: NetworkBridgeManager
     private lateinit var audioManager: AudioManager
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        networkBridgeManager = NetworkBridgeManager(8080)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
 
@@ -58,18 +50,10 @@ class GsmBridgeService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
 
-            // Enable speakerphone mode for ambient audio bridging
             audioManager.isSpeakerphoneOn = true
 
-            // Start TCP server
-            serviceScope.launch {
-                networkBridgeManager.startServer { incomingMessage ->
-                    // Handle remote client commands (e.g. SEND_SMS)
-                    if (incomingMessage.startsWith("CMD:SEND_SMS")) {
-                        // Parse and send SMS via SmsManager
-                    }
-                }
-            }
+            // Start dedicated HostServer TCP listener
+            HostServer.start()
 
         } catch (e: Exception) {
             e.printStackTrace()
@@ -81,8 +65,7 @@ class GsmBridgeService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         audioManager.isSpeakerphoneOn = false
-        networkBridgeManager.stop()
-        serviceJob.cancel()
+        HostServer.stop()
     }
 
     override fun onBind(intent: Intent?): IBinder? {
