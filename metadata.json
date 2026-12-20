@@ -1,0 +1,6 @@
+{
+  "name": "Android GSM Telefon Köprüsü - Teknik Fizibilite ve Mimari Merkezi",
+  "description": "İki Android cihaz arası SMS, arama ve ses aktarımı için kapsamlı teknik fizibilite, mimari analiz ve interaktif simülatör.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
