@@ -23,6 +23,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 data class SmsMessageItem(val sender: String, val body: String, val time: String)
 data class CallAlertItem(val status: String, val number: String)
@@ -32,6 +35,11 @@ class MainActivity : ComponentActivity() {
     private val smsList = mutableStateListOf<SmsMessageItem>()
     private var activeCall by mutableStateOf<CallAlertItem?>(null)
     private var deviceRole by mutableStateOf<String?>(null) // "HOST" or "CLIENT"
+    private var connectionStatus by mutableStateOf("Bağlantı Bekleniyor...")
+    private var hostIpInput by mutableStateOf("192.168.43.1")
+
+    private val clientScope = CoroutineScope(Dispatchers.IO)
+    private val clientBridge = NetworkBridgeManager()
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -88,27 +96,72 @@ class MainActivity : ComponentActivity() {
                 color = Color(0xFF0F172A)
             ) {
                 if (deviceRole == null) {
-                    RoleSelectionScreen(onRoleSelected = { role ->
-                        deviceRole = role
-                        if (role == "HOST") {
-                            val intent = Intent(this, GsmBridgeService::class.java)
-                            ContextCompat.startForegroundService(this, intent)
+                    RoleSelectionScreen(
+                        hostIpInput = hostIpInput,
+                        onHostIpChanged = { hostIpInput = it },
+                        onRoleSelected = { role ->
+                            deviceRole = role
+                            if (role == "HOST") {
+                                val intent = Intent(this, GsmBridgeService::class.java)
+                                ContextCompat.startForegroundService(this, intent)
+                                connectionStatus = "Host Sunucusu Çalışıyor (Port 8080)"
+                            } else {
+                                startClientConnection(hostIpInput)
+                            }
                         }
-                    })
+                    )
                 } else {
                     MainDashboardScreen(
                         role = deviceRole!!,
+                        connectionStatus = connectionStatus,
                         smsList = smsList,
                         activeCall = activeCall,
-                        onSwitchRole = { deviceRole = null }
+                        onSwitchRole = { 
+                            clientBridge.stop()
+                            deviceRole = null 
+                        }
                     )
                 }
             }
         }
     }
 
+    private fun startClientConnection(ip: String) {
+        connectionStatus = "Bağlanılıyor: $ip..."
+        clientScope.launch {
+            clientBridge.connectToServer(ip) { message ->
+                // Parse incoming events from Host
+                if (message.startsWith("EVT:SMS_RECEIVED|")) {
+                    val parts = message.split("|")
+                    if (parts.size >= 3) {
+                        val sender = parts[1]
+                        val body = parts[2]
+                        val time = android.text.format.DateFormat.format("HH:mm", java.util.Date()).toString()
+                        runOnUiThread {
+                            smsList.add(0, SmsMessageItem(sender, body, time))
+                        }
+                    }
+                } else if (message.startsWith("EVT:CALL_RINGING|")) {
+                    val parts = message.split("|")
+                    if (parts.size >= 2) {
+                        val number = parts[1]
+                        runOnUiThread {
+                            activeCall = CallAlertItem("RINGING", number)
+                        }
+                    }
+                } else if (message.startsWith("EVT:CALL_IDLE")) {
+                    runOnUiThread {
+                        activeCall = null
+                    }
+                }
+            }
+        }
+        connectionStatus = "Bağlı: $ip"
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        clientBridge.stop()
         try {
             unregisterReceiver(receiver)
         } catch (e: Exception) {
@@ -118,7 +171,11 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun RoleSelectionScreen(onRoleSelected: (String) -> Unit) {
+fun RoleSelectionScreen(
+    hostIpInput: String,
+    onHostIpChanged: (String) -> Unit,
+    onRoleSelected: (String) -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -134,48 +191,62 @@ fun RoleSelectionScreen(onRoleSelected: (String) -> Unit) {
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Lütfen bu cihazın rolünü seçin",
+            text = "Cihaz Rolünü ve Bağlantıyı Belirleyin",
             fontSize = 13.sp,
             color = Color(0xFF94A3B8)
         )
-        Spacer(modifier = Modifier.height(36.dp))
+        Spacer(modifier = Modifier.height(32.dp))
 
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B))
         ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Text(text = "📱 Cihaz 1: GSM Ana Cihazı", fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8), fontSize = 16.sp)
+            Column(modifier = Modifier.padding(18.dp)) {
+                Text(text = "📱 Cihaz 1: GSM Ana Cihazı (SIM Kartlı)", fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8), fontSize = 14.sp)
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(text = "SIM kartın takılı olduğu telefondur. Gelen SMS ve aramaları yakalar, Wi-Fi hotspot üzerinden ikinci cihaza aktarır.", fontSize = 12.sp, color = Color(0xFF94A3B8))
-                Spacer(modifier = Modifier.height(16.dp))
+                Text(text = "Gelen SMS ve aramaları yakalar, Wi-Fi Hotspot üzerinden istemciye aktarır.", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                Spacer(modifier = Modifier.height(12.dp))
                 Button(
                     onClick = { onRoleSelected("HOST") },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(text = "GSM Ana Cihazı Olarak Başlat", color = Color.White)
+                    Text(text = "Ana Cihaz Olarak Başlat", color = Color.White)
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B))
         ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Text(text = "📲 Cihaz 2: Uzak İstemci", fontWeight = FontWeight.Bold, color = Color(0xFFA855F7), fontSize = 16.sp)
+            Column(modifier = Modifier.padding(18.dp)) {
+                Text(text = "📲 Cihaz 2: Uzak İstemci (SIM Kartsız)", fontWeight = FontWeight.Bold, color = Color(0xFFA855F7), fontSize = 14.sp)
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(text = "SIM kartın BULUNMADIĞI telefondur. Ana cihaza Wi-Fi ile bağlanır, SMS ve aramaları uzaktan yönetir.", fontSize = 12.sp, color = Color(0xFF94A3B8))
-                Spacer(modifier = Modifier.height(16.dp))
+                Text(text = "Ana cihazın Hotspot IP adresini girerek SMS ve arama bildirimlerini alın.", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = hostIpInput,
+                    onValueChange = onHostIpChanged,
+                    label = { Text("Ana Cihaz IP Adresi", color = Color(0xFF94A3B8), fontSize = 11.sp) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color(0xFFA855F7),
+                        unfocusedBorderColor = Color(0xFF475569)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 Button(
                     onClick = { onRoleSelected("CLIENT") },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(text = "Uzak İstemci Olarak Başlat", color = Color.White)
+                    Text(text = "Uzak İstemci Olarak Bağlan", color = Color.White)
                 }
             }
         }
@@ -185,6 +256,7 @@ fun RoleSelectionScreen(onRoleSelected: (String) -> Unit) {
 @Composable
 fun MainDashboardScreen(
     role: String,
+    connectionStatus: String,
     smsList: List<SmsMessageItem>,
     activeCall: CallAlertItem?,
     onSwitchRole: () -> Unit
@@ -203,14 +275,14 @@ fun MainDashboardScreen(
             Column {
                 Text(
                     text = if (role == "HOST") "📱 GSM Ana Cihazı (SIM Aktif)" else "📲 Uzak İstemci (SIM Yok)",
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (role == "HOST") Color(0xFF38BDF8) else Color(0xFFA855F7)
                 )
-                Text(text = "Bağlantı Modu: Wi-Fi / Socket Köprüsü", fontSize = 11.sp, color = Color(0xFF64748B))
+                Text(text = connectionStatus, fontSize = 11.sp, color = Color(0xFF34D399))
             }
             TextButton(onClick = onSwitchRole) {
-                Text(text = "Rol Değiştir", fontSize = 12.sp, color = Color(0xFFF87171))
+                Text(text = "Çıkış / Rol", fontSize = 12.sp, color = Color(0xFFF87171))
             }
         }
 
@@ -236,14 +308,14 @@ fun MainDashboardScreen(
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text(
-                    text = if (role == "HOST") "🟢 Sunucu Aktif (Port: 8080)" else "🟢 İstemci Bağlantısı Bekleniyor...",
+                    text = if (role == "HOST") "🟢 Ana Cihaz Yayın Modu Aktif" else "🟢 Uzak İstemci Dinleme Modu Aktif",
                     color = Color(0xFF34D399),
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (role == "HOST") "Bu telefon gelen SMS ve aramaları diğer cihaza socket üzerinden iletiyor." else "Bu telefon ana cihazın Wi-Fi hotspot ağına bağlı olmalıdır.",
+                    text = if (role == "HOST") "Gelen tüm SMS ve aramalar otomatik olarak bağlı istemciye TCP ile iletiliyor." else "Ana cihazdan gelen SMS ve aramalar bu ekranda anlık olarak gösteriliyor.",
                     color = Color(0xFF94A3B8),
                     fontSize = 11.sp
                 )
@@ -253,7 +325,7 @@ fun MainDashboardScreen(
         Spacer(modifier = Modifier.height(12.dp))
 
         Text(
-            text = "Mesajlaşma ve Arama Akışı",
+            text = "Gelen Mesaj ve Arama Akışı",
             color = Color.White,
             fontWeight = FontWeight.Bold,
             fontSize = 14.sp,
@@ -269,7 +341,7 @@ fun MainDashboardScreen(
         ) {
             if (smsList.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(text = "Henüz mesaj veya arama bildirimi yok...", color = Color(0xFF64748B), fontSize = 13.sp)
+                    Text(text = "Henüz gelen SMS veya arama yok...", color = Color(0xFF64748B), fontSize = 13.sp)
                 }
             } else {
                 LazyColumn(

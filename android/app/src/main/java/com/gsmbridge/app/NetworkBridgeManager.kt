@@ -12,6 +12,11 @@ import java.net.Socket
 class NetworkBridgeManager(private val port: Int = 8080) {
     companion object {
         const val TAG = "NetworkBridgeManager"
+        var instance: NetworkBridgeManager? = null
+    }
+
+    init {
+        instance = this
     }
 
     private var serverSocket: ServerSocket? = null
@@ -31,7 +36,7 @@ class NetworkBridgeManager(private val port: Int = 8080) {
 
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
                 var line: String? = null
-                while (reader.readLine().also { line = it } != null) {
+                while (isRunning && reader.readLine().also { line = it } != null) {
                     if (line != null) {
                         onMessageReceived(line!!)
                     }
@@ -63,7 +68,7 @@ class NetworkBridgeManager(private val port: Int = 8080) {
     suspend fun sendMessage(message: String) = withContext(Dispatchers.IO) {
         try {
             clientSocket?.let { socket ->
-                if (socket.isConnected) {
+                if (socket.isConnected && !socket.isClosed) {
                     val writer = PrintWriter(socket.getOutputStream(), true)
                     writer.println(message)
                 }
@@ -81,5 +86,6 @@ class NetworkBridgeManager(private val port: Int = 8080) {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+        instance = null
     }
 }
