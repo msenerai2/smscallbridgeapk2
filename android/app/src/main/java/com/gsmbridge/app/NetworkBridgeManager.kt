@@ -36,9 +36,10 @@ object HostServer {
                     GlobalScope.launch(Dispatchers.IO) {
                         try {
                             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-                            var line: String?
-                            while (isRunning && reader.readLine().also { line = it } != null) {
+                            var line = reader.readLine()
+                            while (isRunning && line != null) {
                                 Log.d(TAG, "İstemciden komut alındı: $line")
+                                line = reader.readLine()
                             }
                         } catch (e: Exception) {
                             Log.e(TAG, "İstemci okuma hatası: ${e.message}")
@@ -105,12 +106,11 @@ class NetworkBridgeClient {
                 Log.d(TAG, "Ana cihaza BAĞLANDI: $hostIp:$port")
 
                 val reader = BufferedReader(InputStreamReader(socket!!.getInputStream()))
-                var line: String?
-                while (isRunning && reader.readLine().also { line = it } != null) {
-                    if (line != null) {
-                        Log.d(TAG, "Ana cihazdan veri alındı: $line")
-                        onMessageReceived(line)
-                    }
+                var line = reader.readLine()
+                while (isRunning && line != null) {
+                    Log.d(TAG, "Ana cihazdan veri alındı: $line")
+                    onMessageReceived(line)
+                    line = reader.readLine()
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Bağlantı hatası: ${e.message}. 3 saniye sonra tekrar denenecek...")
