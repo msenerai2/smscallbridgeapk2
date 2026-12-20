@@ -119,6 +119,26 @@ class MainActivity : ComponentActivity() {
                         onSwitchRole = { 
                             clientBridge.stop()
                             deviceRole = null 
+                        },
+                        onSimulateTestSms = {
+                            val sender = "+90 532 000 0000"
+                            val body = "Test SMS: Bu mesaj köprü sistemi testi için gönderilmiştir."
+                            val time = android.text.format.DateFormat.format("HH:mm", java.util.Date()).toString()
+                            smsList.add(0, SmsMessageItem(sender, body, time))
+                            if (role == "HOST") {
+                                clientScope.launch {
+                                    NetworkBridgeManager.instance?.sendMessage("EVT:SMS_RECEIVED|$sender|$body")
+                                }
+                            }
+                        },
+                        onSimulateTestCall = {
+                            val number = "+90 542 111 2233"
+                            activeCall = CallAlertItem("RINGING", number)
+                            if (role == "HOST") {
+                                clientScope.launch {
+                                    NetworkBridgeManager.instance?.sendMessage("EVT:CALL_RINGING|$number")
+                                }
+                            }
                         }
                     )
                 }
@@ -130,7 +150,6 @@ class MainActivity : ComponentActivity() {
         connectionStatus = "Bağlanılıyor: $ip..."
         clientScope.launch {
             clientBridge.connectToServer(ip) { message ->
-                // Parse incoming events from Host
                 if (message.startsWith("EVT:SMS_RECEIVED|")) {
                     val parts = message.split("|")
                     if (parts.size >= 3) {
@@ -230,7 +249,7 @@ fun RoleSelectionScreen(
                 OutlinedTextField(
                     value = hostIpInput,
                     onValueChange = onHostIpChanged,
-                    label = { Text("Ana Cihaz IP Adresi", color = Color(0xFF94A3B8), fontSize = 11.sp) },
+                    label = { Text("Ana Cihaz IP Adresi (Örn: 192.168.43.1)", color = Color(0xFF94A3B8), fontSize = 11.sp) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color.White,
@@ -259,7 +278,9 @@ fun MainDashboardScreen(
     connectionStatus: String,
     smsList: List<SmsMessageItem>,
     activeCall: CallAlertItem?,
-    onSwitchRole: () -> Unit
+    onSwitchRole: () -> Unit,
+    onSimulateTestSms: () -> Unit,
+    onSimulateTestCall: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -286,7 +307,30 @@ fun MainDashboardScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Test Simulation Buttons Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = onSimulateTestSms,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0D9488)),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(text = "⚡ Test SMS Simüle Et", fontSize = 11.sp, color = Color.White)
+            }
+            Button(
+                onClick = onSimulateTestCall,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C)),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(text = "⚡ Test Arama Simüle Et", fontSize = 11.sp, color = Color.White)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         if (activeCall != null) {
             Card(
@@ -297,41 +341,48 @@ fun MainDashboardScreen(
                     Text(text = "📞 GELEN GSM ARAMASI!", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(text = "Arayan Numara: ${activeCall.number}", color = Color.White, fontSize = 14.sp)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = { /* dismiss or end call simulation */ },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White)
+                    ) {
+                        Text(text = "Kapat / Reddet", color = Color(0xFFDC2626), fontSize = 12.sp)
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
         }
 
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B))
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
+            Column(modifier = Modifier.padding(12.dp)) {
                 Text(
                     text = if (role == "HOST") "🟢 Ana Cihaz Yayın Modu Aktif" else "🟢 Uzak İstemci Dinleme Modu Aktif",
                     color = Color(0xFF34D399),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
+                    fontSize = 12.sp
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = if (role == "HOST") "Gelen tüm SMS ve aramalar otomatik olarak bağlı istemciye TCP ile iletiliyor." else "Ana cihazdan gelen SMS ve aramalar bu ekranda anlık olarak gösteriliyor.",
+                    text = if (role == "HOST") "Ana cihaza gelen SMS/aramalar istemciye TCP ile gönderilir. Üstteki test butonlarıyla anında test edebilirsiniz." else "Ana cihazdanyayınlanan veriler bu ekranda görünür. İsterseniz üstten test simülasyonu çalıştırabilirsiniz.",
                     color = Color(0xFF94A3B8),
-                    fontSize = 11.sp
+                    fontSize = 10.sp
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Text(
             text = "Gelen Mesaj ve Arama Akışı",
             color = Color.White,
             fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
+            fontSize = 13.sp,
             modifier = Modifier.align(Alignment.Start)
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         Card(
             modifier = Modifier
