@@ -5,8 +5,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,6 +43,7 @@ class MainActivity : ComponentActivity() {
 
     private val clientScope = CoroutineScope(Dispatchers.IO)
     private val clientBridge = NetworkBridgeClient()
+    private var audioBridge: AudioBridgeManager? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -53,8 +57,10 @@ class MainActivity : ComponentActivity() {
                 val number = intent.getStringExtra("number") ?: "Bilinmeyen"
                 if (state == "RINGING") {
                     activeCall = CallAlertItem(state, number)
+                    triggerAlertSoundAndVibration()
                 } else if (state == "IDLE") {
                     activeCall = null
+                    audioBridge?.stopAudioBridge()
                 }
             }
         }
@@ -68,6 +74,7 @@ class MainActivity : ComponentActivity() {
         Manifest.permission.READ_CALL_LOG,
         Manifest.permission.ANSWER_PHONE_CALLS,
         Manifest.permission.RECORD_AUDIO,
+        Manifest.permission.MODIFY_AUDIO_SETTINGS,
         Manifest.permission.INTERNET,
         Manifest.permission.ACCESS_WIFI_STATE
     )
@@ -118,11 +125,35 @@ class MainActivity : ComponentActivity() {
                         activeCall = activeCall,
                         onSwitchRole = { 
                             clientBridge.disconnect()
+                            audioBridge?.stopAudioBridge()
                             deviceRole = null 
+                        },
+                        onSendReplySms = { recipient, body ->
+                            if (deviceRole == "HOST") {
+                                try {
+                                    val smsManager = android.telephony.SmsManager.getDefault()
+                                    smsManager.sendTextMessage(recipient, null, body, null, null)
+                                    smsList.add(0, SmsMessageItem("Siz (SIM)", body, android.text.format.DateFormat.format("HH:mm", java.util.Date()).toString()))
+                                } catch (e: Exception) {
+                                    e.printStackTrace()
+                                }
+                            } else {
+                                clientScope.launch {
+                                    clientBridge.sendCommand("CMD:SEND_SMS|$recipient|$body")
+                                }
+                            }
+                        },
+                        onAnswerCall = {
+                            audioBridge = AudioBridgeManager(hostIpInput)
+                            audioBridge?.startAudioBridge()
+                        },
+                        onRejectCall = {
+                            activeCall = null
+                            audioBridge?.stopAudioBridge()
                         },
                         onSimulateTestSms = {
                             val sender = "+90 532 000 0000"
-                            val body = "Test SMS: Bu mesaj köprü sistemi testi için gönderilmiştir."
+                            val body = "Test SMS: Bu mesaj köprü testi içindir."
                             val time = android.text.format.DateFormat.format("HH:mm", java.util.Date()).toString()
                             smsList.add(0, SmsMessageItem(sender, body, time))
                             if (deviceRole == "HOST") {
@@ -132,6 +163,7 @@ class MainActivity : ComponentActivity() {
                         onSimulateTestCall = {
                             val number = "+90 542 111 2233"
                             activeCall = CallAlertItem("RINGING", number)
+                            triggerAlertSoundAndVibration()
                             if (deviceRole == "HOST") {
                                 HostServer.broadcast("EVT:CALL_RINGING|$number")
                             }
@@ -139,6 +171,23 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    private fun triggerAlertSoundAndVibration() {
+        try {
+            val notification = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            val r = RingtoneManager.getRingtone(applicationContext, notification)
+            r.play()
+
+            val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 1000, 500, 1000), 0))
+            } else {
+                vibrator.vibrate(2000)
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 
@@ -154,6 +203,7 @@ class MainActivity : ComponentActivity() {
                         val time = android.text.format.DateFormat.format("HH:mm", java.util.Date()).toString()
                         runOnUiThread {
                             smsList.add(0, SmsMessageItem(sender, body, time))
+                            triggerAlertSoundAndVibration()
                         }
                     }
                 } else if (message.startsWith("EVT:CALL_RINGING|")) {
@@ -162,11 +212,19 @@ class MainActivity : ComponentActivity() {
                         val number = parts[1]
                         runOnUiThread {
                             activeCall = CallAlertItem("RINGING", number)
+                            triggerAlertSoundAndVibration()
                         }
                     }
                 } else if (message.startsWith("EVT:CALL_IDLE")) {
                     runOnUiThread {
                         activeCall = null
+                        audioBridge?.stopAudioBridge()
+                    }
+                } else if (message.startsWith("EVT:SMS_SENT_STATUS|SUCCESS|")) {
+                    val parts = message.split("|")
+                    val recipient = if (parts.size >= 3) parts[2] else "Alıcı"
+                    runOnUiThread {
+                        smsList.add(0, SmsMessageItem("Siz ($recipient)", "Gönderildi (SIM)", android.text.format.DateFormat.format("HH:mm", java.util.Date()).toString()))
                     }
                 }
             }
@@ -177,6 +235,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         clientBridge.disconnect()
+        audioBridge?.stopAudioBridge()
         try {
             unregisterReceiver(receiver)
         } catch (e: Exception) {
@@ -275,9 +334,15 @@ fun MainDashboardScreen(
     smsList: List<SmsMessageItem>,
     activeCall: CallAlertItem?,
     onSwitchRole: () -> Unit,
+    onSendReplySms: (String, String) -> Unit,
+    onAnswerCall: () -> Unit,
+    onRejectCall: () -> Unit,
     onSimulateTestSms: () -> Unit,
     onSimulateTestCall: () -> Unit
 ) {
+    var replyText by remember { mutableStateOf("") }
+    var selectedSender by remember { mutableStateOf("") }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -303,7 +368,7 @@ fun MainDashboardScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -314,18 +379,18 @@ fun MainDashboardScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0D9488)),
                 modifier = Modifier.weight(1f)
             ) {
-                Text(text = "⚡ Test SMS Simüle Et", fontSize = 11.sp, color = Color.White)
+                Text(text = "⚡ Test SMS", fontSize = 11.sp, color = Color.White)
             }
             Button(
                 onClick = onSimulateTestCall,
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C)),
                 modifier = Modifier.weight(1f)
             ) {
-                Text(text = "⚡ Test Arama Simüle Et", fontSize = 11.sp, color = Color.White)
+                Text(text = "⚡ Test Arama", fontSize = 11.sp, color = Color.White)
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         if (activeCall != null) {
             Card(
@@ -336,32 +401,83 @@ fun MainDashboardScreen(
                     Text(text = "📞 GELEN GSM ARAMASI!", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(text = "Arayan Numara: ${activeCall.number}", color = Color.White, fontSize = 14.sp)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Button(
+                            onClick = onAnswerCall,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(text = "Cevapla & Konuş", color = Color.White, fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = onRejectCall,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(text = "Kapat / Reddet", color = Color(0xFFDC2626), fontSize = 12.sp)
+                        }
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
         }
 
+        // SMS Reply Input Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B))
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    text = if (role == "HOST") "🟢 Ana Cihaz Yayın Modu Aktif" else "🟢 Uzak İstemci Dinleme Modu Aktif",
-                    color = Color(0xFF34D399),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
+                Text(text = "💬 Uzaktan SMS Yanıtla", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = selectedSender,
+                    onValueChange = { selectedSender = it },
+                    label = { Text("Alıcı Numara (+90...)", color = Color(0xFF94A3B8), fontSize = 10.sp) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color(0xFF38BDF8),
+                        unfocusedBorderColor = Color(0xFF475569)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (role == "HOST") "Ana cihaza gelen SMS/aramalar istemciye TCP ile gönderilir. Üstteki test butonlarıyla anında test edebilirsiniz." else "Ana cihazdan yayınlanan veriler bu ekranda görünür. İsterseniz üstten test simülasyonu çalıştırabilirsiniz.",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 10.sp
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = replyText,
+                    onValueChange = { replyText = it },
+                    label = { Text("Mesajınız...", color = Color(0xFF94A3B8), fontSize = 10.sp) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color(0xFF38BDF8),
+                        unfocusedBorderColor = Color(0xFF475569)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        if (selectedSender.isNotBlank() && replyText.isNotBlank()) {
+                            onSendReplySms(selectedSender, replyText)
+                            replyText = ""
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(text = "Ana Cihaz SIM Kartı ile SMS Gönder", color = Color.White, fontSize = 12.sp)
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Text(
             text = "Gelen Mesaj ve Arama Akışı",
@@ -404,6 +520,13 @@ fun MainDashboardScreen(
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(text = sms.body, color = Color.White, fontSize = 13.sp)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                TextButton(
+                                    onClick = { selectedSender = sms.sender },
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Text(text = "Bu numaraya yanıt yaz", fontSize = 10.sp, color = Color(0xFF34D399))
+                                }
                             }
                         }
                     }

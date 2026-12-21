@@ -1,5 +1,6 @@
 package com.gsmbridge.app
 
+import android.telephony.SmsManager
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -39,6 +40,7 @@ object HostServer {
                             var line = reader.readLine()
                             while (isRunning && line != null) {
                                 Log.d(TAG, "İstemciden komut alındı: $line")
+                                handleClientCommand(line)
                                 line = reader.readLine()
                             }
                         } catch (e: Exception) {
@@ -52,6 +54,25 @@ object HostServer {
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "HostServer hata: ${e.message}")
+            }
+        }
+    }
+
+    private fun handleClientCommand(command: String) {
+        if (command.startsWith("CMD:SEND_SMS|")) {
+            val parts = command.split("|")
+            if (parts.size >= 3) {
+                val recipient = parts[1]
+                val body = parts[2]
+                try {
+                    val smsManager = SmsManager.getDefault()
+                    smsManager.sendTextMessage(recipient, null, body, null, null)
+                    Log.d(TAG, "Uzak istemciden gelen SMS SIM üzerinden gönderildi -> Alıcı: $recipient")
+                    broadcast("EVT:SMS_SENT_STATUS|SUCCESS|$recipient")
+                } catch (e: Exception) {
+                    Log.e(TAG, "SMS gönderme hatası: ${e.message}")
+                    broadcast("EVT:SMS_SENT_STATUS|FAILED|${e.message}")
+                }
             }
         }
     }
@@ -92,6 +113,11 @@ object HostServer {
 class NetworkBridgeClient {
     companion object {
         const val TAG = "NetworkBridgeClient"
+        var instance: NetworkBridgeClient? = null
+    }
+
+    init {
+        instance = this
     }
 
     private var socket: Socket? = null
@@ -119,6 +145,21 @@ class NetworkBridgeClient {
         }
     }
 
+    suspend fun sendCommand(command: String) = withContext(Dispatchers.IO) {
+        try {
+            socket?.let { s ->
+                if (s.isConnected && !s.isClosed) {
+                    val writer = PrintWriter(s.getOutputStream(), true)
+                    writer.println(command)
+                    writer.flush()
+                    Log.d(TAG, "Komut gönderildi -> $command")
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Komut gönderme hatası: ${e.message}")
+        }
+    }
+
     fun disconnect() {
         isRunning = false
         try {
@@ -126,5 +167,6 @@ class NetworkBridgeClient {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+        instance = null
     }
 }
